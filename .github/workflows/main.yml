@@ -15,61 +15,46 @@ jobs:
         run: |
           $installer = "$env:TEMP\AnyDesk.exe"
           Invoke-WebRequest "https://download.anydesk.com/AnyDesk.exe" -OutFile $installer
-          Write-Host "Instalador descargado."
 
       - name: Instalar AnyDesk
         shell: pwsh
         run: |
           $installer = "$env:TEMP\AnyDesk.exe"
-          $installDir = "C:\Program Files (x86)\AnyDesk"
+          $dir = "C:\Program Files (x86)\AnyDesk"
+          $args = '--install "' + $dir + '" --start-with-win --create-shortcuts --silent'
 
-          $arguments = '--install "' + $installDir + '" --start-with-win --create-shortcuts --silent'
-
-          $process = Start-Process -FilePath $installer `
-            -ArgumentList $arguments -Wait -PassThru
-
-          Write-Host "Código de instalación: $($process.ExitCode)"
+          $p = Start-Process $installer -ArgumentList $args -Wait -PassThru
           Start-Sleep -Seconds 15
 
-          $paths = @(
-            "C:\Program Files (x86)\AnyDesk\AnyDesk.exe",
+          $exe = @(
+            "$dir\AnyDesk.exe",
             "C:\Program Files\AnyDesk\AnyDesk.exe"
-          )
-
-          $exe = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
           if (!$exe) {
-            Write-Host "No se encontró en las rutas habituales. Buscando..."
-            $exe = Get-ChildItem "C:\Program Files","C:\Program Files (x86)" `
-              -Filter "AnyDesk.exe" -Recurse -ErrorAction SilentlyContinue |
+            $exe = Get-ChildItem "C:\Program Files","C:\Program Files (x86)" -Filter AnyDesk.exe -Recurse -ErrorAction SilentlyContinue |
               Select-Object -First 1 -ExpandProperty FullName
           }
 
           if (!$exe) {
-            throw "Falló la instalación. Código: $($process.ExitCode)"
+            throw "No se encontró AnyDesk. Código: $($p.ExitCode)"
           }
 
-          Write-Host "AnyDesk encontrado: $exe"
-          "ANYDESK_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ANYDESK_EXE=$exe" | Out-File $env:GITHUB_ENV -Append
 
       - name: Configurar contraseña
         shell: pwsh
         env:
           ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:ANYDESK_PASSWORD)) {
-            throw "Falta configurar ANYDESK_PASSWORD."
+          if (!$env:ANYDESK_PASSWORD) {
+            throw "Falta ANYDESK_PASSWORD"
           }
 
-          Start-Service -Name AnyDesk -ErrorAction SilentlyContinue
+          $env:ANYDESK_PASSWORD | & $env:ANYDESK_EXE --set-password _unattended_access
           Start-Sleep -Seconds 10
 
-          $env:ANYDESK_PASSWORD |
-            & $env:ANYDESK_EXE --set-password _unattended_access
-
-          Start-Sleep -Seconds 10
-
-      - name: Mostrar ID de AnyDesk
+      - name: Obtener ID
         shell: pwsh
         run: |
           & $env:ANYDESK_EXE --start
@@ -77,13 +62,19 @@ jobs:
 
           $id = (& $env:ANYDESK_EXE --get-id | Out-String).Trim()
 
-          if ([string]::IsNullOrWhiteSpace($id)) {
-            throw "No se pudo obtener el ID de AnyDesk."
+          if (!$id) {
+            throw "No se pudo obtener el ID"
           }
 
-          Write-Host "========================"
+          Set-Content anydesk-id.txt $id -NoNewline
           Write-Host "ANYDESK ID: $id"
-          Write-Host "========================"
+
+      - name: Publicar ID para el bot
+        uses: actions/upload-artifact@v4
+        with:
+          name: anydesk-info
+          path: anydesk-id.txt
+          retention-days: 1
 
       - name: Mantener Windows activo
         shell: pwsh
