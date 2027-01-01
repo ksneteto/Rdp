@@ -13,44 +13,81 @@ jobs:
       - name: Descargar AnyDesk
         shell: pwsh
         run: |
-          $url = "https://download.anydesk.com/AnyDesk.exe"
-          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\AnyDesk.exe"
+          $installer = "$env:TEMP\AnyDesk.exe"
+          Invoke-WebRequest "https://download.anydesk.com/AnyDesk.exe" -OutFile $installer
+          Write-Host "Instalador descargado."
 
       - name: Instalar AnyDesk
         shell: pwsh
         run: |
           $installer = "$env:TEMP\AnyDesk.exe"
-          Start-Process $installer -ArgumentList "--install C:\Program Files (x86)\AnyDesk --silent" -Wait
+          $installDir = "C:\Program Files (x86)\AnyDesk"
 
-      - name: Configurar acceso desatendido
+          $arguments = '--install "' + $installDir + '" --start-with-win --create-shortcuts --silent'
+
+          $process = Start-Process -FilePath $installer `
+            -ArgumentList $arguments -Wait -PassThru
+
+          Write-Host "Código de instalación: $($process.ExitCode)"
+          Start-Sleep -Seconds 15
+
+          $paths = @(
+            "C:\Program Files (x86)\AnyDesk\AnyDesk.exe",
+            "C:\Program Files\AnyDesk\AnyDesk.exe"
+          )
+
+          $exe = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (!$exe) {
+            Write-Host "No se encontró en las rutas habituales. Buscando..."
+            $exe = Get-ChildItem "C:\Program Files","C:\Program Files (x86)" `
+              -Filter "AnyDesk.exe" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (!$exe) {
+            throw "Falló la instalación. Código: $($process.ExitCode)"
+          }
+
+          Write-Host "AnyDesk encontrado: $exe"
+          "ANYDESK_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Configurar contraseña
         shell: pwsh
         env:
           ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
         run: |
-          $exe = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
-
-          if (!(Test-Path $exe)) {
-            throw "No se encontró AnyDesk."
+          if ([string]::IsNullOrWhiteSpace($env:ANYDESK_PASSWORD)) {
+            throw "Falta configurar ANYDESK_PASSWORD."
           }
 
-          $env:ANYDESK_PASSWORD |
-            & $exe --set-password _unattended_access
+          Start-Service -Name AnyDesk -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
 
-          Start-Sleep -Seconds 15
+          $env:ANYDESK_PASSWORD |
+            & $env:ANYDESK_EXE --set-password _unattended_access
+
+          Start-Sleep -Seconds 10
 
       - name: Mostrar ID de AnyDesk
         shell: pwsh
         run: |
-          $exe = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
+          & $env:ANYDESK_EXE --start
+          Start-Sleep -Seconds 15
 
-          Start-Sleep -Seconds 10
-          $id = & $exe --get-id
+          $id = (& $env:ANYDESK_EXE --get-id | Out-String).Trim()
 
-          Write-Host "=========================="
+          if ([string]::IsNullOrWhiteSpace($id)) {
+            throw "No se pudo obtener el ID de AnyDesk."
+          }
+
+          Write-Host "========================"
           Write-Host "ANYDESK ID: $id"
-          Write-Host "=========================="
+          Write-Host "========================"
 
       - name: Mantener Windows activo
         shell: pwsh
         run: |
-          Start-Sleep -Seconds 21000
+          while ($true) {
+            Start-Sleep -Seconds 60
+          }
