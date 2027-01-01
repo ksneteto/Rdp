@@ -1,8 +1,10 @@
-
-name: Windows AnyDesk
+name: Windows RDP AnyDesk
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   windows:
@@ -23,7 +25,7 @@ jobs:
           $dir = "C:\Program Files (x86)\AnyDesk"
           $args = '--install "' + $dir + '" --start-with-win --create-shortcuts --silent'
 
-          $p = Start-Process $installer -ArgumentList $args -Wait -PassThru
+          Start-Process $installer -ArgumentList $args -Wait
           Start-Sleep -Seconds 15
 
           $exe = @(
@@ -32,12 +34,7 @@ jobs:
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
           if (!$exe) {
-            $exe = Get-ChildItem "C:\Program Files","C:\Program Files (x86)" -Filter AnyDesk.exe -Recurse -ErrorAction SilentlyContinue |
-              Select-Object -First 1 -ExpandProperty FullName
-          }
-
-          if (!$exe) {
-            throw "No se encontró AnyDesk. Código: $($p.ExitCode)"
+            throw "No se encontró AnyDesk."
           }
 
           "ANYDESK_EXE=$exe" | Out-File $env:GITHUB_ENV -Append
@@ -48,7 +45,7 @@ jobs:
           ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
         run: |
           if (!$env:ANYDESK_PASSWORD) {
-            throw "Falta ANYDESK_PASSWORD"
+            throw "Falta el secreto ANYDESK_PASSWORD."
           }
 
           $env:ANYDESK_PASSWORD | & $env:ANYDESK_EXE --set-password _unattended_access
@@ -63,13 +60,12 @@ jobs:
           $id = (& $env:ANYDESK_EXE --get-id | Out-String).Trim()
 
           if (!$id) {
-            throw "No se pudo obtener el ID"
+            throw "No se pudo obtener el ID de AnyDesk."
           }
 
           Set-Content anydesk-id.txt $id -NoNewline
-          Write-Host "ANYDESK ID: $id"
 
-      - name: Publicar ID para el bot
+      - name: Publicar ID para Discord
         uses: actions/upload-artifact@v4
         with:
           name: anydesk-info
